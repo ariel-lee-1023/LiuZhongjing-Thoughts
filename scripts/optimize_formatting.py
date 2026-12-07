@@ -309,6 +309,11 @@ def optimize_one(md_path: Path) -> bool:
         print(f"  READ FAIL {md_path}: {e}")
         return False
     header, body = split_header_body(original)
+    # The final Word/Markdown source has already been checked paragraph by paragraph.
+    # PDF cleanup can mistake its prose and navigation for a printed contents page.
+    opening = original.split("\n", 8)[:8]
+    if any(re.fullmatch(r"> 根据定稿 `[^`\n]+` 使用 Anamnesis Converter 转换。", line) for line in opening):
+        return False
     if not body or len(body) < 20:
         return False
     cleaned_body = clean_layout(body)
