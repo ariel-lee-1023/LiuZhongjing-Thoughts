@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Optimize formatting of existing Markdown under content/LZJT/.
+Legacy PDF export cleanup. Never reflow edited or unrecognized Markdown.
 
-Rules:
+These legacy rules produce a candidate. Only blank-line changes may be saved.
   - drop PDF TOC (leader dots OR compact page-number TOC like "正文 3xxx 4yyy")
   - drop empty major headings left by prior runs
   - enforce module order: 内容概要 → 金句收集 → 正文
@@ -12,7 +12,6 @@ Rules:
 
 from __future__ import annotations
 
-import hashlib
 import re
 import sys
 import unicodedata
@@ -56,10 +55,6 @@ PAGE_GLUE = re.compile(r"^\d{1,3}[\u4e00-\u9fff“\"「]")
 EXISTING_HEADING = re.compile(r"^#{1,6}\s+")
 TRAILING_HASH = re.compile(r"#{1,6}\s*$")
 COMPACT_TOC = re.compile(r"^正文\s*\d")
-
-
-def content_hash(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def fix_cjk_spacing(text: str) -> str:
@@ -303,22 +298,29 @@ def split_header_body(full: str) -> tuple[str, str]:
 
 
 def optimize_one(md_path: Path) -> bool:
+    if md_path.is_symlink():
+        return False
     try:
         original = md_path.read_text(encoding="utf-8")
     except Exception as e:
         print(f"  READ FAIL {md_path}: {e}")
         return False
+    # Only the PDF importer owns this metadata. A denylist of Chinese source
+    # labels missed 校对稿 and even misread an already merged provenance line.
+    if 'Anamnesis Converter' in original or '](#' in original:
+        return False
     header, body = split_header_body(original)
-    # The final Word/Markdown source has already been checked paragraph by paragraph.
-    # PDF cleanup can mistake its prose and navigation for a printed contents page.
-    opening = original.split("\n", 8)[:8]
-    if any(re.fullmatch(r"> 根据定稿 `[^`\n]+` 使用 Anamnesis Converter 转换。", line) for line in opening):
+    if not re.search(r"(?m)^> original PDF: `[^`\n]+\.[pP][dD][fF]` *$", header):
         return False
     if not body or len(body) < 20:
         return False
     cleaned_body = clean_layout(body)
     new_full = header + cleaned_body + "\n"
-    if content_hash(original) == content_hash(new_full):
+    # Reflow may add blank lines. Even on a PDF export, never drop, merge,
+    # reorder or normalize a nonblank line of already archived text.
+    if original == new_full:
+        return False
+    if list(filter(str.strip, original.splitlines())) != list(filter(str.strip, new_full.splitlines())):
         return False
     md_path.write_text(new_full, encoding="utf-8")
     print(f"  OPTIMIZED {md_path.relative_to(CONTENT_ROOT.parent)}")

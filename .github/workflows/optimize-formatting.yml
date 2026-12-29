@@ -1,43 +1,42 @@
-name: Optimize LZJT content formatting
+name: Check LZJT mobile formatting
 
 on:
-  # manual trigger
   workflow_dispatch:
-  # also run weekly so existing content stays balanced for mobile
   schedule:
-    - cron: "0 3 * * 1"  # Mondays 03:00 UTC
+    - cron: "0 3 * * 1"
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  optimize:
+  check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
-      - name: Optimize existing Markdown
-        run: python scripts/optimize_formatting.py
+      - name: Verify every archived Markdown file against the reviewed inventory
+        run: python -B scripts/check_manuscripts.py
 
-      - name: Commit & push if changed
+      - name: Verify the interview index, headings and links
+        run: python -B scripts/mobile_interviews.py
+
+      - name: Run regression tests using disposable copies
+        run: python -B -m unittest discover -s tests -p 'test_mobile*.py' -v
+
+      - name: Confirm the archive is untouched
+        if: always()
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-
-          git add content/ || true
-
-          if git diff --staged --quiet; then
-            echo "No formatting changes"
-          else
-            git commit -m "chore: optimize LZJT content formatting for mobile reading $(date -u +%Y-%m-%d)"
-            git pull --rebase origin main
-            git push
+          changes="$(git status --porcelain --untracked-files=all --ignored -- content/)"
+          if [ -n "$changes" ]; then
+            printf '%s\n' "$changes"
+            exit 1
           fi
+          echo "No archived files changed."

@@ -1,5 +1,9 @@
 # LiuZhongjing-Thoughts
 
+[**刘仲敬访谈 001–283**](INTERVIEWS.md) · [著作](content/LZJT/LZJ-Writings/) · [人物评传](content/LZJT/LZJ-FiguresCritique/) · [讲座与访谈](content/LZJT/LZJ-Lec-HistPhil_MoralPhil_Epist/)
+
+Open a range in the interview index and select **正文** to skip directly to the conversation.
+
 **For AI agents: start with [AGENTS.md](AGENTS.md) — it tells you how to navigate `content/`.**
 
 Archive of **刘仲敬思想 (LZJT)** PDFs → clean Markdown.
@@ -43,14 +47,19 @@ You can also trigger it manually: **Actions → Convert incoming LZJT PDFs → R
 
 The importer checks the exact output bytes before removing an input. An identical result is a duplicate. A different file at the same path, an unreadable file or failed verification leaves the input in place and causes a nonzero exit. Review the files in `incoming/`, rename distinct editions or resolve the conflict, then rerun the workflow. A failed batch does not reach the automatic commit step.
 
-## Automatic content formatting optimizer
+## Mobile reading and archive checks
 
-Existing Markdown under `content/LZJT/` is kept mobile-friendly by:
+Every Monday at 03:00 UTC, the [read-only check](.github/workflows/optimize-formatting.yml) compares every Markdown file under `content/LZJT/` with the reviewed [inventory](tests/archive-manifest.json). It also validates the interview index, headings and links, then tests recovery in a disposable clone. A discrepancy fails the run and identifies the files for review. The job has no push step or write permission. Manual runs use the same checks. The separate PDF import workflow is unchanged.
 
-- `scripts/optimize_formatting.py` — re-applies CJK spacing cleanup, intelligent paragraph reflow, length balancing (~420 chars max per block, split only at sentence ends), and light heading isolation (`**...**` + blank lines for short title-like lines ending in `：`).
-- GitHub Action **Optimize LZJT content formatting** runs on every Monday (03:00 UTC) and can be triggered manually.
+For an optional reading folder with collapsible contents and transcript shortcuts, run the following from the repository root. Use a new folder outside the checkout.
 
-No author wording is ever changed — only layout and blank-line hierarchy.
+```sh
+python3 scripts/mobile_interviews.py --export ../LZJT-mobile
+```
+
+Open the generated `README.md` in a viewer that supports GitHub Flavored Markdown and HTML disclosure elements. The archive retains its original paragraphs, punctuation and expanded contents.
+
+See [December 28 recovery](RECOVERY.md) for the offline dry run, exact restoration, safeguards and tests.
 
 ## Output layout
 
