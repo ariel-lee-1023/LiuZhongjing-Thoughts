@@ -73,6 +73,9 @@ class FormattingTests(unittest.TestCase):
             path = Path(tmp) / 'Example.md'
             data = ('# Example\n\n> original PDF: `Example.pdf`  \n\n'
                     '## 正文\n\n答：第1步，第5步，第5步，第15步。\n\n'
+                    '1926年与1900年的情形有何不同？……这段话仍是正文。\n\n'
+                    '1949年……后来呢？\n\n'
+                    '3个人分成两组。\n\n'
                     '标题和正文不能挤在一起。\n').encode('utf-8')
             path.write_bytes(data)
             with patch.object(optimizer, 'CONTENT_ROOT', path.parent / 'content'):

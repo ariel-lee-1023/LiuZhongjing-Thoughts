@@ -51,3 +51,15 @@ The weekly job reads [the approved checksums](tests/archive-manifest.json) for e
 3. Review the manuscript and inventory diffs together. Run the check and the mobile tests again. Keep the incident commits in the recovery script fixed.
 
 The checker has no write mode. Keep any future repair separate from the recurring job.
+
+## Follow-up audit of finals and PDF conversions
+
+The December 28 diff left these two groups untouched. Earlier PDF cleanup runs had already removed paragraphs containing dates, several numbers or repeated dots. Replaying the historical filters reproduced the missing first question in 刘仲敬访谈409 and the missing opening in 刘仲敬论潜伏者叶剑英.
+
+The follow-up compared 104 finals with their separately held sources. Six needed narrow Markdown corrections for speaker labels or accidental strikethrough. The archive now holds 281 校对稿, 104 定稿 and 57 PDF conversions. One anthology was withdrawn separately. Independent interviews retain their own paths.
+
+- For the 57 remaining PDF editions the source line links to a specific upload in Git history. The comparison used 4,087 pages. For 44 shorter works corresponding document paragraphs were checked against printed text, accounting for misencoded glyphs, title variants, list labels and page furniture. The inventory of biographies follows the spatial order of the printed tables and retains its original source links.
+- For the 12 books, the visible text check compared the PDF text layer in reading order with the rendered Markdown after removing whitespace and added navigation. The 12 shadow copies of headings in 民国纪事本末 were counted once. Chapter images, bookmarks and printed contents helped locate headings. The image inventory covers the distinct book illustrations, covers and maps. Repeated copies and small navigation icons are excluded.
+- The weekly checks use the reviewed byte inventories, internal targets, Git source paths and published reading files. They do not re-extract the PDFs. An intentional illustration change requires review of the image and the corresponding SHA-256 in [the figure inventory](tests/figure-manifest.json). The [mobile volumes](reading/shujuan/README.md) are derived copies outside the canonical archive. Their combined sections must match the complete book byte for byte.
+
+These checks establish coverage of the source text layer, including material that may be inaccurate in the supplied edition. Transcription accuracy, factual claims and the availability of third-party sites require separate review.

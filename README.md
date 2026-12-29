@@ -2,6 +2,8 @@
 
 [**刘仲敬访谈 001–283**](INTERVIEWS.md) · [著作](content/LZJT/LZJ-Writings/) · [人物评传](content/LZJT/LZJ-FiguresCritique/) · [讲座与访谈](content/LZJT/LZJ-Lec-HistPhil_MoralPhil_Epist/)
 
+[**数卷残编言论集 · 分卷阅读**](reading/shujuan/README.md) · [刘仲敬访谈 409](content/LZJT/LZJ-Lec-HistPhil_MoralPhil_Epist/刘仲敬访谈409.md) · [刘仲敬访谈 417](content/LZJT/LZJ-Lec-HistPhil_MoralPhil_Epist/刘仲敬访谈417.md)
+
 Open a range in the interview index and select **正文** to skip directly to the conversation.
 
 **For AI agents: start with [AGENTS.md](AGENTS.md) — it tells you how to navigate `content/`.**
@@ -50,6 +52,8 @@ The importer checks the exact output bytes before removing an input. An identica
 ## Mobile reading and archive checks
 
 Every Monday at 03:00 UTC, the [read-only check](.github/workflows/optimize-formatting.yml) compares every Markdown file under `content/LZJT/` with the reviewed [inventory](tests/archive-manifest.json). It also validates the interview index, headings and links, then tests recovery in a disposable clone. A discrepancy fails the run and identifies the files for review. The job has no push step or write permission. Manual runs use the same checks. The separate PDF import workflow is unchanged.
+
+The reviewed PDF editions link to their original uploads in Git history. The weekly tests also check the [book illustrations](tests/figure-manifest.json), internal navigation and the 22 mobile volumes against the [complete text](content/LZJT/LZJ-Writings/数卷残编言论集%20%28刘仲敬%29.md). To preview a revised set of volumes in a new directory, run `python3 scripts/shujuan_reading.py --export ../shujuan-preview` and review the differences.
 
 For an optional reading folder with collapsible contents and transcript shortcuts, run the following from the repository root. Use a new folder outside the checkout.
 
