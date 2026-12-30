@@ -24,34 +24,45 @@ Archive of **刘仲敬思想 (LZJT)** PDFs → clean Markdown.
 > This repository claims no ownership of the underlying content.  
 > See [NOTICE.md](NOTICE.md) for the full bilingual disclaimer.
 
-## How to use (drop-folder workflow)
+## Upload a PDF
 
-1. Download the PDFs from the three LZJT sub-folders on biji.com.
-2. Upload them into the matching folders in this repo:
+Upload each PDF directly to one of these folders on `main`. Keep the original title in its filename. Mixed-case PDF extensions work.
 
+- [Books and collected writings](incoming/LZJ-Writings/)
+- [Biographical essays](incoming/LZJ-FiguresCritique/)
+- [Lectures and interviews](incoming/LZJ-Lec-HistPhil_MoralPhil_Epist/)
+
+Open [Convert incoming LZJT PDFs](https://github.com/ariel-lee-1023/LiuZhongjing-Thoughts/actions/workflows/sync-lzjt.yml) and read **PDF intake** in the run summary. A push affecting `incoming/` checks pending PDFs on the latest `main`. The manual **Run workflow** option defaults to a preview. Clear **Check uploads without publishing** to retry publication.
+
+| Result | What happens on a publishing run |
+| --- | --- |
+| NEW | A verified Markdown edition and its checksum are added. Its source link points to the immutable PDF upload in Git history. The corresponding input leaves the drop folder in the same commit. |
+| DUPLICATE | An existing edition with a matching pinned source path and identical PDF bytes stays untouched. The redundant upload leaves the drop folder. |
+| REVIEW | The original stays in `incoming/`. Read the file and page details in the summary. Correct the source or review the layout manually. A distinct edition needs a distinct name. |
+
+A mixed batch can publish the verified files and still show a failed run for the files awaiting review. A failed archive check, unexpected staged change or concurrent update to `main` prevents publication. Retry on the latest revision after resolving the cause.
+
+### What the converter checks
+
+The [layout reader](scripts/pdf_layout.py) targets single-column text PDFs. It compares page text with painted glyphs, checks printed contents and bookmarks against actual headings, and renders the resulting GitHub Flavored Markdown. Body text must survive in order. Generated links must reach their own heading, including repeated titles. Isolated numbers, dates and ellipses are retained. Only a verified sequence of right-margin page numbers is treated as folios.
+
+Scans, illustrations, complex tables, external PDF annotations, ambiguous headings, unresolved navigation and editions requiring a separate mobile copy (at least 1,000,000 output bytes) need review. These checks do not establish the factual or transcription accuracy of the original PDF.
+
+### Local preview
+
+Use a clean full checkout with the uploads committed and Python 3.12. Run from the repository root.
+
+```sh
+python3 -m pip install -r scripts/pdf-requirements.txt
+python3 -B scripts/convert_incoming_pdfs.py --dry-run
+python3 -B -m unittest discover -s tests -v
 ```
-incoming/
-├── LZJ-Writings/                       
-├── LZJ-FiguresCritique/                 
-└── LZJ-Lec-HistPhil_MoralPhil_Epist/    
-```
 
-3. Push (or just upload via the GitHub web UI).  
-   The Action will automatically:
-   - convert every `*.pdf` with **PyMuPDF** + CJK-aware layout cleanup & paragraph reflow + mobile length balancing
-   - write the `.md` files into the corresponding place under `content/LZJT/`
-   - delete the source PDF (keeps the repo light)
-   - commit & push the result
-
-You can also trigger it manually: **Actions → Convert incoming LZJT PDFs → Run workflow**.
-
-### Handling duplicate files and conflicts
-
-The importer checks the exact output bytes before removing an input. An identical result is a duplicate. A different file at the same path, an unreadable file or failed verification leaves the input in place and causes a nonzero exit. Review the files in `incoming/`, rename distinct editions or resolve the conflict, then rerun the workflow. A failed batch does not reach the automatic commit step.
+The preview is also the default. `--apply` installs and stages the accepted files in the current checkout, including removal of their committed inputs. The local script never commits or pushes. Exit 0 means all inputs passed, 2 means some require review and 1 indicates an import failure. The [upload workflow](.github/workflows/sync-lzjt.yml) runs the checks again before pushing. Existing manuscripts and their checksums remain protected.
 
 ## Mobile reading and archive checks
 
-Every Monday at 03:00 UTC, the [read-only check](.github/workflows/optimize-formatting.yml) compares every Markdown file under `content/LZJT/` with the reviewed [inventory](tests/archive-manifest.json). It also validates the interview index, headings and links, then tests recovery in a disposable clone. A discrepancy fails the run and identifies the files for review. The job has no push step or write permission. Manual runs use the same checks. The separate PDF import workflow is unchanged.
+Every Monday at 03:00 UTC, the [read-only check](.github/workflows/optimize-formatting.yml) compares every Markdown file under `content/LZJT/` with the reviewed [inventory](tests/archive-manifest.json). It also validates the interview index, headings and links, then tests recovery in a disposable clone. A discrepancy fails the run and identifies the files for review. The job has no push step or write permission. Manual runs use the same checks. The [upload workflow](#upload-a-pdf) runs separately.
 
 The reviewed PDF editions link to their original uploads in Git history. The weekly tests also check the [book illustrations](tests/figure-manifest.json), internal navigation and the 22 mobile volumes against the [complete text](content/LZJT/LZJ-Writings/数卷残编言论集%20%28刘仲敬%29.md). To preview a revised set of volumes in a new directory, run `python3 scripts/shujuan_reading.py --export ../shujuan-preview` and review the differences.
 
@@ -80,6 +91,4 @@ content/
 
 ## Notes
 
-- Extraction uses PyMuPDF (layout-aware, continuous CJK text).  
-  Post-processing removes inter-character spacing artifacts common in Chinese PDFs, joins mid-sentence lines across page breaks, balances paragraph length for mobile reading, and isolates detected section titles.
 - The old 得到大脑 OpenAPI path is no longer used — the public API cannot see the deep folder PDFs.

@@ -38,7 +38,7 @@ For diagnosis only, the tool locates missing lines under 正文 by comparing let
 
 ## Prevention
 
-The revised workflow has read-only permissions. It checks the current structure and index, while the historical replay runs in a separate local clone. A shallow checkout without both objects skips replay tests. The scheduled checkout requests full history and fails if either commit is missing. The legacy optimizer only considers marked PDF exports and rejects changes to nonblank lines. The separate incoming PDF importer is unchanged.
+The revised workflow has read-only permissions. It checks the current structure and index, while the historical replay runs in a separate local clone. A shallow checkout without both objects skips replay tests. The scheduled checkout requests full history and fails if either commit is missing. The legacy optimizer only considers marked PDF exports and rejects changes to nonblank lines. The separate [PDF importer](README.md#upload-a-pdf) now has its own pre-publication checks.
 
 The [index](INTERVIEWS.md) also lists 002, which was unaffected. If a future edit changes a title, review `python3 scripts/mobile_interviews.py --print-index` before replacing the index. The anchor check covers the characters in this series. Unrecognized punctuation requires review. The optional [reading export](README.md#mobile-reading-and-archive-checks) adds shortcuts and a disclosure around the nested list, leaving the archived Markdown untouched.
 

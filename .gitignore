@@ -7,3 +7,6 @@ __pycache__/
 
 # keep content/
 !content/
+
+# Allow PDF uploads from Git as well as the GitHub web interface.
+!incoming/**/*.[pP][dD][fF]

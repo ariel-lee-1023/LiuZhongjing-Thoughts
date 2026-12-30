@@ -42,6 +42,4 @@ See [NOTICE.md](NOTICE.md) for the full bilingual disclaimer. This repo is archi
 
 ## Conversion pipeline (for maintainers)
 
-- Drop PDFs into `incoming/<matching-subfolder>/`
-- GitHub Action converts with PyMuPDF + CJK reflow → `content/LZJT/<same>/`
-- Source PDFs are deleted after successful conversion
+See [PDF intake](README.md#upload-a-pdf). Uploads are checked against pinned sources, the rendered Markdown and the existing archive inventory. Preserve held PDFs for review. Only successful imports may add Markdown and new inventory entries or remove their corresponding inputs. Keep the weekly check read-only.

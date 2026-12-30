@@ -1,344 +1,238 @@
 #!/usr/bin/env python3
-"""
-Convert PDFs dropped into incoming/ into clean Markdown under content/LZJT/
-
-Same design as optimize_formatting.py:
-  - drop PDF TOC entirely (leader dots + block after 内容概要)
-  - arrange by real structure, never invent mid-sentence titles
-  - unglue only at line-start title+body artifacts
-"""
-
+"""Check committed PDF uploads. --apply stages an exact, verified import in a clean checkout."""
 from __future__ import annotations
 
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+import html
+import json
 import os
+from pathlib import Path
 import re
+import subprocess
 import sys
 import tempfile
 import unicodedata
-from pathlib import Path
+from urllib.parse import quote, unquote
 
-import fitz  # PyMuPDF
+if __package__:
+    from .check_manuscripts import inventory, differences
+    from .pdf_layout import convert_pdf
+else:
+    from check_manuscripts import inventory, differences
+    from pdf_layout import convert_pdf
 
-INCOMING_ROOT = Path("incoming")
-CONTENT_ROOT = Path("content") / "LZJT"
-
-SUBFOLDERS = [
-    "LZJ-Writings",
-    "LZJ-FiguresCritique",
-    "LZJ-Lec-HistPhil_MoralPhil_Epist",
-]
-
-CJK = r"[\u2e80-\u2eff\u2f00-\u2fdf\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef]"
-
-MAJOR = {"内容概要", "金句收集", "正文"}
-SUBSECTION = {
-    "对未来社会政治的潜在影响",
-    "AI 的信息污染问题",
-    "学术定位的改变",
-    "世界文明起源与早期传播路径",
-    "殷商时期的方国概念与夏、诸夏概念的产生",
-    "秦汉到明清时期的认同演变",
-    "晚清到民国的国家认同建构过程",
-    "国民党北伐后政治路径的形成",
-    "答问环节",
-}
-
-HAS_LEADER_DOTS = re.compile(r"[.…·•]{4,}")
-JUNK = re.compile(r"^(\d{1,4}|[·•—–\-…]{1,8})$")
-PAGE_GLUE = re.compile(r"^\d{1,3}[\u4e00-\u9fff“\"「]")
-EXISTING_HEADING = re.compile(r"^#{1,6}\s+")
+ROOT = Path(__file__).resolve().parents[1]
+FOLDERS = {'LZJ-Writings', 'LZJ-FiguresCritique', 'LZJ-Lec-HistPhil_MoralPhil_Epist'}
+ARCHIVE = Path('content/LZJT')
+MANIFEST = Path('tests/archive-manifest.json')
+BASE_URL = 'https://github.com/ariel-lee-1023/LiuZhongjing-Thoughts/blob/'
 
 
-def safe_name(name: str) -> str:
-    name = name or "untitled"
-    cleaned = re.sub(r"[^\w\u4e00-\u9fff\-\.]+", "_", name, flags=re.UNICODE)
-    return cleaned.strip("_ ")[:120] or "untitled"
+def git(root, *args):
+    return subprocess.check_output(['git', '-C', os.fspath(root), '--literal-pathspecs', *args])
 
 
-def source_stamp(path: Path) -> tuple[int, ...]:
-    stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+def clean_head(root):
+    if git(root, 'status', '--porcelain', '--untracked-files=all'):
+        raise ValueError('Use a clean checkout with the uploads already committed')
+    return git(root, 'rev-parse', '--verify', 'HEAD').decode().strip()
 
 
-def archive_verified(
-    source: Path, destination: Path, data: bytes, expected: tuple[int, ...]
-) -> bool:
-    """Publish complete bytes without replacing any existing destination."""
-    if source.is_symlink() or not source.is_file():
-        raise ValueError(f"Expected a regular input file: {source}")
-    if source_stamp(source) != expected:
-        raise OSError(f"Input changed during conversion: {source}")
-    if not data.strip():
-        raise ValueError(f"Empty output for {source}")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    created = False
-    staged = None
-    try:
-        with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as out:
-            staged = Path(out.name)
-            out.write(data)
-            out.flush()
-            os.fsync(out.fileno())
-        if staged.read_bytes() != data:
-            raise OSError(f"Staging verification failed for {source}")
+def file_id(root, path):
+    full = root / path
+    for parent in (full, *full.parents):
+        if parent == root:
+            break
+        if parent.is_symlink():
+            raise ValueError('symlink in import path')
+    if not full.is_file():
+        raise ValueError('expected a regular PDF file')
+    return git(root, 'hash-object', '--no-filters', '--', path).decode().strip()
+
+
+def key(path):
+    # Match legacy names that were stripped of punctuation as well as exact names.
+    stem = unicodedata.normalize('NFKC', path.stem).casefold()
+    return path.parent.name, re.sub(r'\W+', '_', stem).strip('_')[:120]
+
+
+@dataclass(frozen=True)
+class Import:
+    source: Path
+    oid: str
+    destination: Path
+    data: bytes | None  # None means the identical, pinned PDF is already archived.
+
+
+def plan(root, head, path, existing):
+    if len(path.parts) != 3 or path.parent.name not in FOLDERS:
+        raise ValueError('place the PDF directly in a supported incoming folder')
+    if (path.name.startswith('.') or not key(path)[1] or '`' in path.name
+            or any(unicodedata.category(c).startswith('C') for c in str(path))):
+        raise ValueError('unsupported filename')
+    oid = file_id(root, path)
+    if git(root, 'rev-parse', f'{head}:{path}').decode().strip() != oid:
+        raise ValueError('upload differs from its committed source')
+    dest = ARCHIVE / path.parent.name / (path.stem + '.md')
+    if key(dest) in existing:
+        if not (root / dest).is_file() or (root / dest).is_symlink():
+            raise ValueError('name collides with another edition')
+        old = (root / dest).read_text(encoding='utf-8')
+        source = re.search(r'^> \[原始 PDF\]\(' + re.escape(BASE_URL)
+                           + r'([a-f0-9]{40})/(incoming/[^)]+)\)', old, re.M)
+        if (not source or unquote(source[2]) != path.as_posix()
+                or git(root, 'rev-parse', f'{source[1]}:{path}').decode().strip() != oid):
+            raise ValueError('destination exists with a different or unverified source')
+        return Import(path, oid, dest, None)
+
+    converted = convert_pdf(root / path)
+    title, body = converted.split('\n\n', 1)
+    url = BASE_URL + head + '/' + quote(path.as_posix())
+    data = (f'{title}\n\n> original PDF: `{path.name}`  \n'
+            f'> folder: `LZJT/{path.parent.name}`  \n'
+            f'> [原始 PDF]({url})\n\n{body}').encode()
+    if len(data) >= 1_000_000:
+        raise ValueError('large edition needs a separate mobile reading copy')
+    return Import(path, oid, dest, data)
+
+
+def write_bytes(path, data, *, replace=False):
+    """Verify the temporary file, then install without overwriting manuscripts."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        name = Path(f.name)
         try:
-            # Link only if absent, even if another writer won the race.
-            os.link(staged, destination)
-            created = True
-        except FileExistsError:
-            pass
-        if (destination.is_symlink() or not destination.is_file()
-                or destination.read_bytes() != data):
-            raise FileExistsError(
-                f"Conflict at {destination}. Both files retained. "
-                f"Review or rename {source} before retrying."
-            )
-    finally:
-        if staged is not None:
-            staged.unlink(missing_ok=True)
-    if source_stamp(source) != expected:
-        raise OSError(f"Input changed during archiving: {source}")
-    source.unlink()
-    print(f"  {'WROTE' if created else 'IDENTICAL'} {destination}")
-    return created
-
-
-def extract_text(pdf_path: Path) -> str:
-    doc = fitz.open(pdf_path)
-    parts: list[str] = []
-    for page in doc:
-        t = page.get_text("text", flags=fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_DEHYPHENATE)
-        parts.append(t)
-    doc.close()
-    return "\n".join(parts)
-
-
-def fix_cjk_spacing(text: str) -> str:
-    text = re.sub(rf"({CJK})[ \t]+(?={CJK})", r"\1", text)
-    punct = r"[，。！？；：、“”‘’（）【】《》〈〉「」『』、]"
-    text = re.sub(rf"({CJK})[ \t]+({punct})", r"\1\2", text)
-    text = re.sub(rf"({punct})[ \t]+({CJK})", r"\1\2", text)
-    text = re.sub(rf"([（【《〈「『“‘])[ \t]+", r"\1", text)
-    text = re.sub(rf"[ \t]+([）】》〉」』”’])", r"\1", text)
-    text = re.sub(r"(?<=\d)[ \t]+(?=\d)", "", text)
-    text = re.sub(r"(?<=\d)[ \t]*[~～—–-][ \t]*(?=\d)", "~", text)
-    text = re.sub(r"[ \t]{2,}", " ", text)
-    return text
-
-
-def unglue_leading_titles(text: str) -> str:
-    titles = sorted(MAJOR | SUBSECTION, key=len, reverse=True)
-    for title in titles:
-        text = re.sub(
-            rf"(^|\n)({re.escape(title)})(?=[\u4e00-\u9fff“\"「『])",
-            r"\1\2\n",
-            text,
-        )
-    return text
-
-
-def is_toc_line(ln: str) -> bool:
-    if not ln:
-        return False
-    if JUNK.match(ln):
-        return True
-    if HAS_LEADER_DOTS.search(ln):
-        return True
-    if PAGE_GLUE.match(ln):
-        return True
-    return False
-
-
-def strip_toc_block_after_summary_title(lines: list[str]) -> list[str]:
-    out: list[str] = []
-    i = 0
-    while i < len(lines):
-        ln = lines[i]
-        bare = EXISTING_HEADING.sub("", ln).strip()
-        out.append(ln)
-        if bare == "内容概要":
-            i += 1
-            while i < len(lines):
-                nxt = lines[i].strip()
-                nxt_bare = EXISTING_HEADING.sub("", nxt).strip()
-                if not nxt_bare:
-                    i += 1
-                    continue
-                if nxt_bare.startswith(("本次", "本讲", "本节", "本文", "本篇")):
-                    break
-                if (
-                    len(nxt_bare) > 80
-                    and nxt_bare.endswith("。")
-                    and not HAS_LEADER_DOTS.search(nxt_bare)
-                    and not is_toc_line(nxt_bare)
-                ):
-                    break
-                if nxt_bare in MAJOR or nxt_bare in SUBSECTION:
-                    break
-                if EXISTING_HEADING.match(nxt) and nxt_bare in MAJOR:
-                    break
-                i += 1
-            continue
-        i += 1
-    return out
-
-
-def reflow_paragraphs(text: str) -> str:
-    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\f", "\n")
-    raw_lines = [ln.rstrip() for ln in text.split("\n")]
-
-    filtered: list[str] = []
-    for ln in raw_lines:
-        if is_toc_line(ln.strip()):
-            continue
-        filtered.append(ln)
-    filtered = strip_toc_block_after_summary_title(filtered)
-
-    terminal = re.compile(r"[。！？；…」』”’]$")
-    force_start = re.compile(
-        r"^(问[:：]|答[:：]|提问[一二三四五六七八九十]+[:：]?|"
-        r"第[一二三四五六七八九十百]+[章节讲部]?|"
-        r"[（(]?[0-9]{1,2}[)）]|[0-9]+\.|[一二三四五六七八九十]+、)"
-    )
-
-    paras: list[str] = []
-    buf: list[str] = []
-
-    def flush() -> None:
-        if not buf:
-            return
-        p = "".join(buf)
-        p = re.sub(r" {2,}", " ", p).strip()
-        if p:
-            paras.append(p)
-        buf.clear()
-
-    for ln in filtered:
-        ln = ln.strip()
-        if EXISTING_HEADING.match(ln):
-            ln = EXISTING_HEADING.sub("", ln).strip()
-        if not ln:
-            if buf and terminal.search(buf[-1]):
-                flush()
-            continue
-        if is_toc_line(ln):
-            continue
-        is_exact_title = ln in MAJOR or ln in SUBSECTION
-        is_force = bool(force_start.match(ln))
-        if buf and (is_exact_title or is_force or terminal.search(buf[-1])):
-            flush()
-        if is_exact_title:
-            paras.append(ln)
-            continue
-        buf.append(ln)
-    flush()
-
-    balanced: list[str] = []
-    max_len = 420
-    for p in paras:
-        if p in MAJOR or p in SUBSECTION or len(p) <= max_len:
-            balanced.append(p)
-            continue
-        parts = re.split(r"(?<=[。！？；…])", p)
-        current = ""
-        for part in parts:
-            if not part.strip():
-                continue
-            if current and len(current) + len(part) > max_len:
-                balanced.append(current.strip())
-                current = part
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+            if name.read_bytes() != data:
+                raise OSError('staged bytes differ')
+            if replace:
+                os.replace(name, path)
             else:
-                current += part
-        if current.strip():
-            balanced.append(current.strip())
-
-    final: list[str] = []
-    last_major: str | None = None
-    for p in balanced:
-        if p in MAJOR:
-            if p == last_major:
-                continue
-            if final and final[-1] != "":
-                final.append("")
-            final.append(f"## {p}")
-            final.append("")
-            last_major = p
-            continue
-        last_major = None
-        if p in SUBSECTION:
-            if final and final[-1] != "":
-                final.append("")
-            final.append(f"### {p}")
-            final.append("")
-            continue
-        final.append(p)
-
-    text = "\n\n".join(x for x in final if x is not None)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+                os.link(name, path)
+        finally:
+            name.unlink(missing_ok=True)
 
 
-def clean_layout(text: str) -> str:
-    text = unicodedata.normalize("NFKC", text)
-    text = fix_cjk_spacing(text)
-    text = unglue_leading_titles(text)
-    text = unglue_leading_titles(text)
-    text = reflow_paragraphs(text)
-    text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
-
-
-def convert_one(pdf_path: Path, out_dir: Path) -> bool:
-    expected = source_stamp(pdf_path)
+def stage(root, head, imports, baseline, original_manifest):
+    if clean_head(root) != head:
+        raise ValueError('HEAD changed during conversion')
+    approved = dict(baseline)
+    changes = {}
+    for item in imports:
+        if file_id(root, item.source) != item.oid:
+            raise ValueError('input changed during conversion')
+        changes[item.source] = 'D'
+        if item.data is not None:
+            rel = item.destination.relative_to(ARCHIVE).as_posix()
+            if rel in baseline:
+                raise ValueError('refusing to replace an existing manuscript')
+            approved[rel] = 'PDF ' + hashlib.sha256(item.data).hexdigest()
+            changes[item.destination] = 'A'
+    manifest = root / MANIFEST
+    if approved != baseline:
+        changes[MANIFEST] = 'M'
+    if manifest.read_bytes() != original_manifest:
+        raise ValueError('inventory changed during conversion')
+    created = []
+    removed = []
+    staged = False
+    updated = False
     try:
-        raw = extract_text(pdf_path)
-        text = clean_layout(raw)
-    except Exception as e:
-        raise ValueError(f"Conversion failed for {pdf_path.name}: {e}") from e
-
-    if not text or len(text) < 20:
-        raise ValueError(f"Insufficient text in {pdf_path.name}")
-
-    base = safe_name(pdf_path.stem)
-    out_path = out_dir / f"{base}.md"
-
-    header = (
-        f"# {pdf_path.stem}\n\n"
-        f"> original PDF: `{pdf_path.name}`  \n"
-        f"> folder: `LZJT/{out_dir.name}`  \n"
-        f"> converted with PyMuPDF + CJK reflow + structural headings\n\n"
-    )
-    full = header + text
-
-    return archive_verified(pdf_path, out_path, full.encode("utf-8"), expected)
-
-
-def main() -> int:
-    changed = 0
-    errors = 0
-    total_pdfs = 0
-    for sub in SUBFOLDERS:
-        src_dir = INCOMING_ROOT / sub
-        if not src_dir.is_dir():
-            print(f"(no folder) {src_dir}")
-            continue
-        pdfs = sorted(f for f in src_dir.iterdir() if f.suffix.lower() == ".pdf")
-        if not pdfs:
-            print(f"(empty)    {src_dir}")
-            continue
-        print(f"\n=== {sub} ({len(pdfs)} PDF(s)) ===")
-        out_dir = CONTENT_ROOT / sub
-        for pdf in pdfs:
-            total_pdfs += 1
-            try:
-                if convert_one(pdf, out_dir):
-                    changed += 1
-            except (OSError, ValueError) as exc:
-                print(f"  REVIEW: {exc}", file=sys.stderr)
-                errors += 1
-    print(f"\nDone. scanned={total_pdfs}  written={changed}  review={errors}")
-    return 1 if errors else 0
+        for item in imports:
+            if item.data is not None:
+                write_bytes(root / item.destination, item.data)
+                created.append(item)
+        if inventory(root / ARCHIVE) != approved:
+            raise ValueError('installed archive differs from approved outputs')
+        if MANIFEST in changes:
+            data = (json.dumps(approved, ensure_ascii=False, sort_keys=True, indent=2) + '\n').encode()
+            write_bytes(manifest, data, replace=True)
+            updated = True
+        for item in imports:
+            if file_id(root, item.source) != item.oid:
+                raise ValueError('source changed before removal')
+            (root / item.source).unlink()
+            removed.append(item)
+        git(root, 'add', '--', *changes)
+        staged = True
+        diff = git(root, 'diff', '--cached', '--no-renames', '--name-status', '-z').decode().split('\0')
+        actual = {Path(p): s for s, p in zip(diff[::2], diff[1::2])}
+        if actual != changes or git(root, 'rev-parse', 'HEAD').decode().strip() != head:
+            raise ValueError('unexpected staged changes or stale checkout')
+        if git(root, 'diff', '--name-only'):
+            raise ValueError('unstaged changes appeared during import')
+        if git(root, 'show', ':' + MANIFEST.as_posix()) != manifest.read_bytes():
+            raise ValueError('staged inventory does not match the verified file')
+        for item in created:
+            if git(root, 'show', ':' + item.destination.as_posix()) != item.data:
+                raise ValueError('index differs from verified Markdown')
+    except Exception:
+        if staged:
+            git(root, 'restore', '--staged', '--', *changes)
+        for item in removed:
+            write_bytes(root / item.source, git(root, 'cat-file', 'blob', item.oid))
+        if updated:
+            write_bytes(manifest, original_manifest, replace=True)
+        for item in created:
+            path = root / item.destination
+            if path.is_file() and not path.is_symlink() and path.read_bytes() == item.data:
+                path.unlink()
+        raise
 
 
-if __name__ == "__main__":
+def run(root, *, apply, summary=None):
+    head = clean_head(root)
+    if (root / MANIFEST).is_symlink() or (root / 'tests').is_symlink():
+        raise ValueError('unexpected inventory symlink')
+    original = (root / MANIFEST).read_bytes()
+    baseline = json.loads(original)
+    changes = differences(baseline, inventory(root / ARCHIVE))
+    if changes:
+        raise ValueError('archive already differs from the inventory: ' + changes[0])
+    inputs = [Path(p) for p in git(root, 'ls-files', '-z', '--', 'incoming').decode().split('\0')
+              if p.lower().endswith('.pdf')]
+    counts = Counter(map(key, inputs))
+    existing = {key(Path(p)) for p in baseline}
+    accepted, messages = [], []
+    for path in inputs:
+        try:
+            if counts[key(path)] > 1:
+                raise ValueError('multiple uploads have colliding names')
+            item = plan(root, head, path, existing)
+        except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+            messages.append(f'REVIEW {path!s}: {error}')
+        else:
+            accepted.append(item)
+            messages.append(f'{"NEW" if item.data else "DUPLICATE"} {path!s}')
+    if apply and accepted:
+        stage(root, head, accepted, baseline, original)
+    held = len(inputs) - len(accepted)
+    messages.append(f'{"Staged" if apply else "Preview"}: {len(accepted)} accepted, {held} for review.')
+    report = '\n'.join(messages)
+    print(report.replace('\r', ' ').replace('\n::', '\n  ::'))
+    if summary:
+        with Path(summary).open('a', encoding='utf-8') as f:
+            f.write('## PDF intake\n\n<pre>' + html.escape(report) + '</pre>\n')
+    return 2 if held else 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--apply', action='store_true', help='stage accepted imports in this clean checkout')
+    modes.add_argument('--dry-run', action='store_true', help='check committed uploads without writing (default)')
+    args = parser.parse_args()
+    try:
+        return run(ROOT, apply=args.apply, summary=os.environ.get('GITHUB_STEP_SUMMARY'))
+    except (ValueError, OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        print(f'Import stopped: {error}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
     sys.exit(main())
